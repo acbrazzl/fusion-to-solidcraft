@@ -92,19 +92,20 @@ A rebuild is checked against Fusion's numbers, not against "it built":
 
 `golden/run_golden.py` is the regression suite for the translator. It writes timelines for
 invented shapes whose volumes are known in closed form (a rounded plate, a chamfered block, a
-shelled box, a parametric plate rebuilt at a second thickness, a constrained sketch) plus negative
-controls (an unmapped feature type and a suppressed feature, which must be reported, not
-translated), translates and builds them, and compares. It needs `solidcraft-cli`; it does not
+shelled box, a parametric plate rebuilt at a second thickness, a constrained sketch, an ellipse, an
+offset start, a cut through all both ways, an extruded face, a threaded rod) plus negative controls
+(an unmapped feature type, a suppressed feature and an extrude whose profiles could not be read,
+which must be reported, not translated), translates and builds them, and compares. It needs `solidcraft-cli`; it does not
 need Fusion.
 
 ## What translates
 
 As of the mid-October 2026 survey:
 
-- **Translated:** sketches (with constraints and dimensions), extrude, revolve, fillet, chamfer,
-  shell, draft, offset faces.
-- **Not yet translated:** loft, sweep, hole, pattern, mirror, combine, thread, sheet metal,
-  assemblies.
+- **Translated:** sketches (with constraints and dimensions), extrude (of sketch regions or model
+  faces; to a distance, to an object, or through all on both sides), revolve, fillet, chamfer,
+  shell, draft, offset faces, full-length threads (cosmetic).
+- **Not yet translated:** loft, sweep, hole, pattern, mirror, combine, sheet metal, assemblies.
 
 Designs with no modelling history (imported bodies, assemblies) have no timeline to translate;
 for those the STEP route in `migrate.py` / `build_library.py` is the correct result.

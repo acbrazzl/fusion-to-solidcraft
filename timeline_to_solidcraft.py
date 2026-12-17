@@ -180,8 +180,8 @@ def emit_sketch(step, out, ctx):
     # circles, a1 for arcs -- and addresses their points as "l1.start", "c1.center". Counting
     # as we emit therefore tells us the id of every curve without having to read anything back,
     # which is what lets a constraint be written in the same script that creates its operands.
-    seq = {"line": 0, "circle": 0, "arc": 0}
-    prefix = {"line": "l", "circle": "c", "arc": "a"}
+    seq = {"line": 0, "circle": 0, "arc": 0, "ellipse": 0}
+    prefix = {"line": "l", "circle": "c", "arc": "a", "ellipse": "e"}
     ids = {}  # Fusion entity token -> SolidCraft curve id
 
     for c in curves:
@@ -206,7 +206,15 @@ def emit_sketch(step, out, ctx):
                 out.append({"command": "sketch.spline.fit_point",
                             "params": {"points": pts, "construction": cons}})
             elif kind == "ellipse" and c.get("center"):
-                raise ValueError("ellipse needs major/minor axes that were not captured")
+                if not c.get("major_end") or c.get("minor_radius_mm") is None:
+                    raise ValueError("ellipse without its axes")
+                if c.get("axis_labels_suspect") or c.get("orientation_unrecorded"):
+                    raise ValueError("ellipse whose recorded axes contradict each other")
+                # Without its axes: they would be two more lines, and shift every later line's id.
+                out.append({"command": "sketch.ellipse",
+                            "params": {"center": c["center"], "major": c["major_end"],
+                                       "minor_radius": c["minor_radius_mm"], "axes": False,
+                                       "construction": cons}})
             else:
                 raise ValueError("no mapping")
             made += 1
@@ -305,6 +313,10 @@ def profiles_param(step, ctx):
     """
     profs = step.get("profiles")
     if not profs:
+        # Counted but not named is not the same as "all of them": taking every region of the last
+        # sketch builds a solid that has nothing to do with the original.
+        if step.get("profile_count"):
+            raise Skip("its {} profile(s) could not be read".format(step["profile_count"]))
         return "all"
     wanted = {p.get("sketch") for p in profs if p.get("sketch")}
     missing = {w for w in wanted if w and w not in ctx["sketches"]}
@@ -315,14 +327,37 @@ def profiles_param(step, ctx):
     return pts or "all"
 
 
+def source_param(step, ctx):
+    """What an extrude is made from: sketch regions, or faces of the model."""
+    faces = step.get("profile_faces")
+    if not faces:
+        return {"profiles": profiles_param(step, ctx)}
+    if step.get("profiles"):
+        raise Skip("mixes sketch regions and model faces, which one extrude cannot take")
+    count = step.get("profile_count")
+    if count and len(faces) != count:
+        raise Skip("only {} of its {} faces were read".format(len(faces), count))
+    if any(f.get("surface") not in (None, "Plane") for f in faces):
+        raise Skip("extrudes a face that is not flat")
+    return {"faces": [f["point"] for f in faces]}
+
+
+THROUGH_ALL = "ThroughAllExtentDefinition"
+
+
 def emit_extrude(step, out, ctx):
     d = expr(step.get("distance"))
     to = step.get("to_point")
-    if not d and not to:
+    through = step.get("extent_definition") == THROUGH_ALL
+    if through and not step.get("two_sided"):
+        raise Skip("runs through all on one side, and which side was not captured")
+    if not d and not to and not through:
         raise Skip("no distance expression and no target ({})".format(
             step.get("extent_definition") or "unknown extent"))
 
-    if d:
+    if through:
+        params = {"through_all": True}
+    elif d:
         params = {"distance": d}
     else:
         # "To object": the extrude runs until it meets something. Saying where that something is
@@ -331,14 +366,21 @@ def emit_extrude(step, out, ctx):
         off = expr(step.get("to_offset"))
         if off and not str(off).startswith("0"):
             params["to_offset"] = off
-    params.update({"profiles": profiles_param(step, ctx), "operation": op_of(step)})
+    params.update(source_param(step, ctx), operation=op_of(step))
+    # The offset keeps the volume right and puts it in the wrong place when it is left out, or
+    # loses a boss inside the body it should stand on.
+    start = expr(step.get("start_offset"))
+    if start:
+        params["start_offset"] = start
     t = expr(step.get("taper"))
     if t and not str(t).startswith("0"):
         params["taper"] = t
     if str(step.get("extent_type")) == "2" or step.get("is_symmetric") in (True, "True"):
         params["direction"] = "symmetric"
     d2 = expr(step.get("distance_two"))
-    if d2:
+    if step.get("extent_two_definition") == THROUGH_ALL:
+        params["through_all2"] = True
+    elif d2:
         params["distance2"] = d2
     out.append({"command": "solid.extrude", "params": params})
     return {}
@@ -491,6 +533,24 @@ def emit_offset_faces(step, out, ctx):
     return {"faces": len(pts)}
 
 
+def emit_thread(step, out, ctx):
+    """A cosmetic thread, as Fusion's default is: the designation is kept, the solid unchanged.
+
+    Fusion does subtract an allowance for it from the body's volume, so a threaded part measures
+    slightly differently there without anything being wrong here.
+    """
+    info = step.get("thread") or {}
+    pts = step.get("thread_faces")
+    if not info.get("designation") or not pts:
+        raise Skip("no thread designation or no face captured")
+    if info.get("length") and str(info.get("full_length")) != "True":
+        raise Skip("covers only part of its face, which is not mapped yet")
+    for p in pts:
+        out.append({"command": "solid.thread",
+                    "params": {"face": p, "designation": info["designation"]}})
+    return {"faces": len(pts)}
+
+
 HANDLERS = {
     "Sketch": emit_sketch,
     "ExtrudeFeature": emit_extrude,
@@ -500,6 +560,7 @@ HANDLERS = {
     "DraftFeature": emit_draft,
     "RevolveFeature": emit_revolve,
     "OffsetFacesFeature": emit_offset_faces,
+    "ThreadFeature": emit_thread,
 }
 
 
