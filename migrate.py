@@ -23,11 +23,15 @@ import shutil
 import subprocess
 import sys
 
-HOME = os.path.expanduser("~")
+# Every default folder lives under one root, so a first run needs no settings at all. Set
+# FUSION_TO_SOLIDCRAFT_HOME to put it somewhere else.
+ROOT = os.path.expanduser(os.environ.get("FUSION_TO_SOLIDCRAFT_HOME", "~/fusion-to-solidcraft"))
 
 
 def find_cli():
-    """Locate solidcraft-cli: $SOLIDCRAFT_CLI, PATH, a local cargo build, then a portable unzip."""
+    """Locate solidcraft-cli: $SOLIDCRAFT_CLI, then PATH, then the Windows install folder.
+
+    Set SOLIDCRAFT_CLI to the full path of the binary to use one that is not on PATH."""
     env = os.environ.get("SOLIDCRAFT_CLI")
     if env and os.path.exists(env):
         return env
@@ -35,22 +39,18 @@ def find_cli():
     found = shutil.which(exe) or shutil.which("solidcraft-cli")
     if found:
         return found
-    here = os.path.dirname(os.path.abspath(__file__))
-    for rel in ("../../target/release", "../../target/debug"):
-        p = os.path.join(here, rel, exe)
-        if os.path.exists(p):
-            return os.path.abspath(p)
-    import glob
-    for p in sorted(glob.glob(os.path.join(
-            os.path.expanduser("~"), "tools", "solidcraft", "*", exe)), reverse=True):
-        return p
-    return exe  # let the OS report it, with a name the user recognises
+    if os.name == "nt":
+        for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432")):
+            p = os.path.join(base or "", "SolidCraft", exe)
+            if base and os.path.exists(p):
+                return p
+    return exe  # let the OS report it, with a name the user recognizes
 
 
 DEFAULT_CLI = find_cli()
 
-DEFAULT_EXPORT = os.path.join(HOME, "cad", "fusion-export")
-DEFAULT_OUT = os.path.join(HOME, "cad", "fusion-import")
+DEFAULT_EXPORT = os.path.join(ROOT, "export")
+DEFAULT_OUT = os.path.join(ROOT, "import")
 
 # Volume on curved faces is measured from a tessellation, not integrated exactly: a plain
 # cylinder reads 1.1e-4 under its analytic volume, and a part that is mostly fillets drifts
@@ -73,17 +73,18 @@ def measure(cli, path):
     try:
         code, out, err = run_cli(cli, ["eval", path])
     except subprocess.TimeoutExpired:
-        return None, "timeout"
+        # A deadline, not a result: never counted as a failure of the design.
+        return None, "cut off: no answer before the deadline"
     text = (out or "").strip()
     if not text.startswith("{"):
-        msg = (err or out or "no output").strip().splitlines()
-        return None, (msg[0] if msg else "no output")[:300]
+        # The whole message: the clause naming the cause is at the end of a refusal.
+        return None, (err or out or "no output").strip()
     try:
         d = json.loads(text)
     except json.JSONDecodeError as e:
         return None, "unparseable output: {}".format(e)
     if code != 0 and not d.get("bodies"):
-        return None, (err or "exit {}".format(code)).strip()[:300]
+        return None, (err or "exit {}".format(code)).strip()
     return d, None
 
 
@@ -138,7 +139,7 @@ def check(cli, step_path, expected, out_dir, rel, convert, thumbs):
                 )
         wb = expected.get("solid_bodies")
         if wb and got["bodies"] != wb:
-            rec["notes"].append("body count {} vs fusion {}".format(got["bodies"], wb))
+            rec["notes"].append("solid count {} vs fusion {}".format(got["bodies"], wb))
 
     stem = os.path.join(out_dir, rel)
     os.makedirs(os.path.dirname(stem) or ".", exist_ok=True)
@@ -148,7 +149,7 @@ def check(cli, step_path, expected, out_dir, rel, convert, thumbs):
         code, out, err = run_cli(cli, ["run", "--in", step_path, "--save", native, "--quiet"])
         if not os.path.exists(native):
             rec["status"] = "convert-failed" if rec["status"] == "ok" else rec["status"]
-            rec["notes"].append("save failed: {}".format((err or out or "").strip()[:200]))
+            rec["notes"].append("save failed: {}".format((err or out or "").strip()))
         else:
             rec["native"] = native
             # A conversion that silently changed the solid is worse than one that failed.
@@ -233,7 +234,7 @@ def main():
             results.append(rec)
             mark = "ok  " if rec["status"] == "ok" else "FAIL"
             extra = "; ".join(rec["notes"])
-            print("{} {:<58} {}".format(mark, rec["design"][:58], extra[:70]))
+            print("{} {:<58} {}".format(mark, rec["design"], extra))
 
     results.sort(key=lambda r: r["design"])
     bad = [r for r in results if r["status"] != "ok"]

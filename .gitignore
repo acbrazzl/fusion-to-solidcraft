@@ -54,3 +54,7 @@ __pycache__/
 # Golden-run leftovers (invented shapes, regenerated every run)
 *.bak
 golden/_bump*
+
+# Exceptions: the worked example is invented geometry, written to be published.
+!examples/**/*.timeline.json
+!docs/images/*.png

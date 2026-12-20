@@ -3,7 +3,7 @@
 #
 # Walks every project and folder in your hub(s), opens each design and writes:
 #   <OUT>/<Hub>/<Project>/<folder path>/<Design>.step   geometry, portable B-rep (what SolidCraft imports)
-#   <OUT>/<Hub>/<Project>/<folder path>/<Design>.f3d    Fusion archive, insurance against losing cloud access
+#   <OUT>/<Hub>/<Project>/<folder path>/<Design>.f3d    Fusion archive, kept in case cloud access is lost
 #   <OUT>/manifest.json                                 one record per design, for reconciling the migration
 #
 # Resumable: a design whose outputs already exist is skipped, so you can stop it and run it again.
@@ -18,7 +18,7 @@ import re
 import time
 
 # ---- settings -------------------------------------------------------------
-OUT_DIR = os.path.expanduser("~/cad/fusion-export")
+OUT_DIR = os.path.expanduser("~/fusion-to-solidcraft/export")
 EXPORT_STEP = True
 EXPORT_F3D = True
 ALL_HUBS = False  # True walks every hub you belong to, not just the active one
@@ -41,9 +41,9 @@ def safe(name):
 
 
 def measure(design):
-    """Fusion's own volume/area/body count, so the import can be checked against it later.
+    """Fusion's own volume/area/solid count, so the import can be checked against it later.
 
-    Fusion's API works in centimetres; the rest of the migration is in millimetres.
+    Fusion's API works in centimeters; the rest of the migration is in millimeters.
     Counts occurrence bodies too, because that is what a STEP export actually writes.
     """
     bodies = []
