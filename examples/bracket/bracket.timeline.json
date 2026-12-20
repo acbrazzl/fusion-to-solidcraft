@@ -1,0 +1,363 @@
+{
+  "schema": 18,
+  "name": "Bracket",
+  "id": "example-bracket",
+  "version": 1,
+  "path": "Examples/Bracket",
+  "units": "mm",
+  "parameters": [],
+  "timeline": [
+    {
+      "index": 0,
+      "name": "Profile",
+      "entity": "Sketch",
+      "suppressed": false,
+      "sketch": {
+        "name": "Profile",
+        "plane": {
+          "name": "XY",
+          "kind": "ConstructionPlane"
+        },
+        "curves": [
+          {
+            "type": "line",
+            "construction": false,
+            "start": [
+              0.0,
+              0.0
+            ],
+            "end": [
+              38.417,
+              0.0
+            ],
+            "token": "edge0"
+          },
+          {
+            "type": "line",
+            "construction": false,
+            "start": [
+              38.417,
+              0.0
+            ],
+            "end": [
+              38.417,
+              4.217
+            ],
+            "token": "edge1"
+          },
+          {
+            "type": "line",
+            "construction": false,
+            "start": [
+              38.417,
+              4.217
+            ],
+            "end": [
+              3.871,
+              4.217
+            ],
+            "token": "edge2"
+          },
+          {
+            "type": "line",
+            "construction": false,
+            "start": [
+              3.871,
+              4.217
+            ],
+            "end": [
+              3.871,
+              21.539
+            ],
+            "token": "edge3"
+          },
+          {
+            "type": "line",
+            "construction": false,
+            "start": [
+              3.871,
+              21.539
+            ],
+            "end": [
+              0.0,
+              21.539
+            ],
+            "token": "edge4"
+          },
+          {
+            "type": "line",
+            "construction": false,
+            "start": [
+              0.0,
+              21.539
+            ],
+            "end": [
+              0.0,
+              0.0
+            ],
+            "token": "edge5"
+          }
+        ],
+        "constraints": [],
+        "dimensions": [],
+        "profile_count": 1
+      },
+      "state": {
+        "solid_bodies": 0,
+        "volume_mm3": 0.0,
+        "faces": 0
+      }
+    },
+    {
+      "index": 1,
+      "name": "Bracket",
+      "entity": "ExtrudeFeature",
+      "suppressed": false,
+      "operation": "3",
+      "extent_type": "2",
+      "extent_definition": "SymmetricExtentDefinition",
+      "symmetric_full_length": false,
+      "distance": {
+        "expression": "9.283 mm",
+        "value_mm": 9.283
+      },
+      "profile_count": 1,
+      "result_bodies": [
+        "Bracket"
+      ],
+      "profiles": [
+        {
+          "sketch": "Profile",
+          "point": [
+            14.152074566743593,
+            5.261118173070971
+          ],
+          "centroid_sketch": [
+            14.152074566743593,
+            5.261118173070971
+          ],
+          "area_mm2": 229.057951,
+          "loops": [
+            {
+              "outer": true,
+              "curves": [
+                "edge0",
+                "edge1",
+                "edge2",
+                "edge3",
+                "edge4",
+                "edge5"
+              ]
+            }
+          ]
+        }
+      ],
+      "state": {
+        "solid_bodies": 1,
+        "volume_mm3": 4252.689918,
+        "faces": 8,
+        "bbox_mm": [
+          [
+            0.0,
+            0.0,
+            -9.283
+          ],
+          [
+            38.417,
+            21.539,
+            9.283
+          ]
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "name": "Window",
+      "entity": "Sketch",
+      "suppressed": false,
+      "sketch": {
+        "name": "Window",
+        "plane": {
+          "name": "XY",
+          "kind": "ConstructionPlane"
+        },
+        "curves": [
+          {
+            "type": "line",
+            "construction": false,
+            "start": [
+              19.268,
+              -1.137
+            ],
+            "end": [
+              27.881,
+              -1.137
+            ],
+            "token": "side0"
+          },
+          {
+            "type": "line",
+            "construction": false,
+            "start": [
+              27.881,
+              -1.137
+            ],
+            "end": [
+              27.881,
+              5.353999999999999
+            ],
+            "token": "side1"
+          },
+          {
+            "type": "line",
+            "construction": false,
+            "start": [
+              27.881,
+              5.353999999999999
+            ],
+            "end": [
+              19.268,
+              5.353999999999999
+            ],
+            "token": "side2"
+          },
+          {
+            "type": "line",
+            "construction": false,
+            "start": [
+              19.268,
+              5.353999999999999
+            ],
+            "end": [
+              19.268,
+              -1.137
+            ],
+            "token": "side3"
+          }
+        ],
+        "constraints": [],
+        "dimensions": [],
+        "profile_count": 1
+      },
+      "state": {
+        "solid_bodies": 1,
+        "volume_mm3": 4252.689918,
+        "faces": 8,
+        "bbox_mm": [
+          [
+            0.0,
+            0.0,
+            -9.283
+          ],
+          [
+            38.417,
+            21.539,
+            9.283
+          ]
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "name": "Cutout",
+      "entity": "ExtrudeFeature",
+      "suppressed": false,
+      "operation": "1",
+      "extent_type": "2",
+      "extent_definition": "SymmetricExtentDefinition",
+      "symmetric_full_length": false,
+      "distance": {
+        "expression": "4.451 mm",
+        "value_mm": 4.451
+      },
+      "profile_count": 1,
+      "participant_bodies": [
+        "Bracket"
+      ],
+      "profiles": [
+        {
+          "sketch": "Window",
+          "point": [
+            23.5745,
+            2.1085
+          ],
+          "centroid_sketch": [
+            23.5745,
+            2.1085
+          ],
+          "area_mm2": 55.906983,
+          "loops": [
+            {
+              "outer": true,
+              "curves": [
+                "side0",
+                "side1",
+                "side2",
+                "side3"
+              ]
+            }
+          ]
+        }
+      ],
+      "state": {
+        "solid_bodies": 1,
+        "volume_mm3": 3929.360189,
+        "faces": 12,
+        "bbox_mm": [
+          [
+            0.0,
+            0.0,
+            -9.283
+          ],
+          [
+            38.417,
+            21.539,
+            9.283
+          ]
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "name": "Corner",
+      "entity": "FilletFeature",
+      "suppressed": false,
+      "edge_sets": [
+        {
+          "edge_points": [
+            [
+              3.871,
+              4.217,
+              0.0
+            ]
+          ],
+          "radius": {
+            "expression": "2.371 mm",
+            "value_mm": 2.371
+          },
+          "tangent_chain": false,
+          "kind": "ConstantRadiusFilletEdgeSet"
+        }
+      ],
+      "state": {
+        "solid_bodies": 1,
+        "volume_mm3": 3951.758481,
+        "faces": 13,
+        "bbox_mm": [
+          [
+            0.0,
+            0.0,
+            -9.283
+          ],
+          [
+            38.417,
+            21.539,
+            9.283
+          ]
+        ]
+      }
+    }
+  ],
+  "components": [],
+  "stats": {}
+}

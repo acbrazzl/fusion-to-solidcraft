@@ -2,7 +2,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -19,6 +19,16 @@ jobs:
       - run: python -m compileall -q .
       - name: CLI entry points load
         run: |
-          for f in migrate.py build_library.py timeline_to_solidcraft.py f3d_inventory.py; do
+          for f in migrate.py build_library.py timeline_to_solidcraft.py f3d_inventory.py stepcheck.py examples/bracket/render_steps.py; do
             python "$f" --help > /dev/null
           done
+      # Translator conventions, the per-step oracle, and the extractor's readers against
+      # stand-in API objects. No Fusion and no solidcraft-cli needed.
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      # The worked example's records must be exactly what its generator writes, so the docs and
+      # pictures cannot drift from the record they describe.
+      - name: Example records are current
+        run: |
+          python examples/bracket/make_timeline.py
+          git diff --exit-code -- examples/
