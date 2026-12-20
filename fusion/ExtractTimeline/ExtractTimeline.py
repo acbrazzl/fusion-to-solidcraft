@@ -22,15 +22,26 @@ import re
 import time
 
 # ---- settings -------------------------------------------------------------
-OUT_DIR = os.path.expanduser("~/cad/fusion-timeline")
+OUT_DIR = os.path.expanduser("~/fusion-to-solidcraft/timeline")
 ALL_HUBS = False
 SKETCH_GEOMETRY = True   # curve-by-curve sketch contents (the bulk of the output)
 
 # Bumped whenever the captured shape changes, so re-running upgrades older files in place
 # instead of skipping them -- a resumable run should not also mean a stale one.
-SCHEMA = 16
+SCHEMA = 18
+# 18: a profile pick records its loops as curve tokens (outer first), so a region with a hole
+#     can be picked by its boundary instead of by a centroid that lies in the hole; fillet and
+#     chamfer edge sets record isTangentChain; linear dimensions record their orientation;
+#     features record the names of the bodies they leave (`result_bodies`); a From Object
+#     start records the plane's name, and its point is read with the model rolled back.
+# 17: sketch dimensions record is_driving; sketch text is captured (text, height, angle,
+#     position, font); a SketchText profile names its sketch and its words; extrudes record
+#     the symmetric extent's isFullLength; features record which bodies they act on
+#     (participantBodies, Combine target/tools); every per-step state counts faces; a profile's
+#     `point` is its sketch-space centroid (it was transformed twice off the XY plane), also
+#     written as `centroid_sketch`.
 
-# A fillet consumes the edges it rounds, so they are absent from the finished body and can only
+# A fillet consumes the edges it rounds, so they are absent from the finished solid and can only
 # be read with the model rolled back to that step. That costs a recompute per such feature, so
 # it is a switch: turn it off if a hub is large and you would rather have the rest sooner.
 ROLLBACK_FOR_EDGES = True
@@ -58,9 +69,9 @@ PROBE_UNMAPPED = True
 #                folder path, as ONLY used to be
 #
 # Every mode is resumable and idempotent: a design already at this SCHEMA is skipped, so a
-# run that is cancelled or crashes can simply be started again.
+# run that is canceled or crashes can simply be started again.
 SELECT = "all"   # see the modes above; LIMIT below caps a first run
-SELECT_LIST = os.path.expanduser("~/cad/work/_reextract.txt")
+SELECT_LIST = os.path.expanduser("~/fusion-to-solidcraft/select.txt")
 
 # Named groups, matched on the design's name and its folder path. Add one rather than editing
 # SELECT to a substring that happens to work today.
@@ -75,7 +86,7 @@ LIMIT = 0        # 0 = every design; otherwise stop after this many
 # ---------------------------------------------------------------------------
 
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-MM = 10.0  # Fusion works in centimetres; everything here is written in millimetres.
+MM = 10.0  # Fusion works in centimeters; everything here is written in millimeters.
 
 
 def safe(name):
@@ -90,7 +101,7 @@ def safe(name):
 
 
 def pt(p):
-    """A point in millimetres."""
+    """A point in millimeters."""
     if p is None:
         return None
     try:
@@ -206,7 +217,7 @@ def first_nonempty(obj, *names):
         try:
             v = getattr(obj, n)
         except Exception as e:
-            tried.append("%s: raised %s" % (n, str(e)[:60]))
+            tried.append("%s: raised %s" % (n, e))
             continue
         if v is None:
             tried.append("%s: None" % n)
@@ -220,11 +231,11 @@ def first_nonempty(obj, *names):
 
 
 def point_on(item, point_attr):
-    """One world-space point on an edge or face, in millimetres.
+    """One world-space point on an edge or face, in millimeters.
 
     `pointOnEdge` is the direct answer but it fails on an edge the feature itself consumed --
     a fillet destroys the very edges it rounds, so by the time the design is read back they are
-    gone from the body. The curve's own geometry usually survives that, so fall back to it, and
+    gone from the solid. The curve's own geometry usually survives that, so fall back to it, and
     finally to the bounding box, before giving up.
     """
     p = get(item, point_attr)
@@ -256,7 +267,7 @@ def point_on(item, point_attr):
 
 
 def picks(coll, point_attr):
-    """A world-space point lying on each edge or face, in millimetres.
+    """A world-space point lying on each edge or face, in millimeters.
 
     This is the whole trick for re-creating fillets, chamfers, shells and drafts somewhere
     else: the identity of an edge does not survive the move, but a point on it does.
@@ -274,13 +285,13 @@ _ROLLBACK = {"timeline": None}
 
 
 def measure(design):
-    """Volume, area, body count and bounding box of the model as it stands right now.
+    """Volume, area, solid count and bounding box of the model as it stands right now.
 
     Taken with the timeline marker parked after a given step, this is the reference a rebuild
     checks itself against feature by feature. The bounding box matters as much as the volume:
     a feature built at the wrong height keeps the volume exactly right and moves the box.
 
-    Fusion works in centimetres; everything written here is millimetres.
+    Fusion works in centimeters; everything written here is millimeters.
     """
     try:
         root = design.rootComponent
@@ -298,6 +309,7 @@ def measure(design):
 
     volume_cm3 = area_cm2 = 0.0
     counted = 0
+    faces = 0
     lo = [None, None, None]
     hi = [None, None, None]
     for b in bodies:
@@ -310,6 +322,12 @@ def measure(design):
             volume_cm3 += props.volume
             area_cm2 += props.area
             counted += 1
+            # Volume is blind to topology: a rebuild can match it for many steps while carrying
+            # far more faces. The face count is the cheap second oracle.
+            try:
+                faces += b.faces.count
+            except Exception:
+                pass
             bb = b.boundingBox
             for k, (mn, mx) in enumerate(((bb.minPoint.x, bb.maxPoint.x),
                                           (bb.minPoint.y, bb.maxPoint.y),
@@ -320,7 +338,7 @@ def measure(design):
             continue
     if not counted:
         return {"solid_bodies": 0, "volume_mm3": 0.0, "area_mm2": 0.0, "bbox_mm": None}
-    return {"solid_bodies": counted,
+    return {"solid_bodies": counted, "faces": faces,
             "volume_mm3": round(volume_cm3 * 1000.0, 6),
             "area_mm2": round(area_cm2 * 100.0, 6),
             "bbox_mm": [[round(v * MM, 6) for v in lo], [round(v * MM, 6) for v in hi]]}
@@ -329,7 +347,7 @@ def measure(design):
 def rolled_back_to(index, fn):  # noqa: C901 - guarded by ROLLBACK_FOR_EDGES below
     """Run fn() with the design rolled back to just before timeline step `index`.
 
-    A fillet consumes the edges it rounds, so those edges are absent from the finished body and
+    A fillet consumes the edges it rounds, so those edges are absent from the finished solid and
     cannot be located there at all. Rolling the marker back puts the model into the state the
     feature actually saw, where its inputs exist. The marker is always restored, and nothing is
     saved, so the design on disk is untouched either way.
@@ -374,6 +392,11 @@ def edge_sets(ent):
             if not pts:
                 continue
             rec = {"edge_points": pts, "kind": type(s).__name__}
+            # Fusion extends each picked edge along its tangent chain unless this is off, and
+            # SolidCraft's default is on: an edge set recorded with it off must say so.
+            tc = get(s, "isTangentChain")
+            if isinstance(tc, bool):
+                rec["tangent_chain"] = tc
             for key, names in (("radius", ("radius", "radiusOne")),
                                ("radius2", ("radiusTwo",)),
                                ("distance", ("distance", "distanceOne")),
@@ -456,7 +479,7 @@ def unmapped_pick(p, why):
       probe     the SHAPE of the object -- every readable property and its type. This is the
                 diagnosis, and it decides how the real recorder gets written.
       the rest  a BEST-EFFORT identity (area, a point on it, centroid, bounds), each in its
-                own try. The main path fails at `parentSketch`, which a BRepFace does not
+                own try. The usual path fails at `parentSketch`, which a BRepFace does not
                 have, so the geometric properties may well still read. If they do, this is
                 already enough to re-find the selection; if they do not, the probe still says
                 why.
@@ -464,7 +487,7 @@ def unmapped_pick(p, why):
     The opportunistic fields are NOT a substitute for knowing the type: a consumer must check
     `type` before trusting any of them.
     """
-    rec = {"type": type(p).__name__, "why": str(why)[:200]}
+    rec = {"type": type(p).__name__, "why": str(why)}
     try:
         rec["probe"] = probe(p)
     except Exception:
@@ -499,6 +522,17 @@ def unmapped_pick(p, why):
             rec["body"] = get(b, "name")
     except Exception:
         pass
+    if rec["type"] == "SketchText":
+        # Which sketch holds the text, and its words: without both a consumer cannot tell which
+        # captured text this profile is, and must refuse rather than pick one.
+        try:
+            rec["sketch"] = get(p.parentSketch, "name")
+        except Exception:
+            pass
+        try:
+            rec["text"] = str(p.text)
+        except Exception:
+            pass
     return dict((k, v) for k, v in rec.items() if v is not None)
 
 
@@ -523,7 +557,7 @@ def close_if_ours(doc):
     """Close `doc` only if WE opened it and it has nothing unsaved. Returns why not, or None.
 
     documents.open() on an already-open DataFile hands back the SAME Document, so an
-    unguarded close(False) here shuts the owner's session and throws away their unsaved
+    unguarded close(False) here closes the document the user has open and loses their unsaved
     work. Nothing this script produces is worth that: a document left open costs one extra
     tab, and the next run skips it anyway.
     """
@@ -546,6 +580,21 @@ def close_if_ours(doc):
     return None
 
 
+def profile_loops(p):
+    """[{"outer": bool, "curves": [token, ...]}] for each loop of a profile, outer loop first."""
+    loops = []
+    for lp in as_items(get(p, "profileLoops") or []):
+        toks = []
+        for pc in as_items(get(lp, "profileCurves") or []):
+            t = token_of(get(pc, "sketchEntity"))
+            toks.append(t)
+        if not toks or any(t is None for t in toks):
+            return None          # one unreadable curve and the loop names nothing reliably
+        loops.append({"outer": bool(get(lp, "isOuter")), "curves": toks})
+    loops.sort(key=lambda lp: not lp["outer"])
+    return loops
+
+
 def profile_picks(prof):
     """Each profile as a point inside it, in its own sketch's 2D coordinates.
 
@@ -560,9 +609,12 @@ def profile_picks(prof):
     for p in as_items(prof):
         try:
             sk = p.parentSketch
+            # areaProperties() answers in SKETCH space already. Sending it through
+            # modelToSketchSpace again (as SCHEMA 16 and earlier did for `point`) is harmless on
+            # an XY sketch and wrong on any other: on a YZ sketch every point read (-v, 0).
             centroid = p.areaProperties().centroid
-            local = sk.modelToSketchSpace(centroid)
-            rec = {"sketch": get(sk, "name"), "point": pt2(local)}
+            rec = {"sketch": get(sk, "name"), "point": pt2(centroid),
+                   "centroid_sketch": pt2(centroid)}
             # The 2D point alone has proved unreliable off the XY plane: every profile of the
             # a sketch built on XZ comes back with y exactly 0, and sibling profiles on one
             # sketch all report an identical point. Whatever the conversion does, the centroid
@@ -571,6 +623,8 @@ def profile_picks(prof):
             #
             # Still a centroid, so for an annulus or a crescent it lies outside its own
             # region and is a bearing rather than a pick. Recorded as what it is.
+            # `centroid_model` keeps its old name for existing consumers; it is in sketch
+            # coordinates, like `centroid_sketch`.
             rec["centroid_model"] = pt(centroid)
             try:
                 a = p.areaProperties()
@@ -584,6 +638,12 @@ def profile_picks(prof):
                 rec["bbox_model"] = [pt(bb.minPoint), pt(bb.maxPoint)]
             except Exception:
                 pass
+            # The region's boundary, as the sketch curves that make each loop. A centroid is a
+            # bearing, not a pick: in a ring it lies in the hole and picks the disc inside. The
+            # outer loop's curves name the region exactly, holes included.
+            loops = profile_loops(p)
+            if loops:
+                rec["loops"] = loops
             if rec["point"] or rec.get("centroid_model"):
                 out.append(rec)
             else:
@@ -655,13 +715,13 @@ def sketch_curves(sk):
                     pt_tok(rec, c, "endSketchPoint", "end")
                     rec["radius_mm"] = round(c.radius * MM, 9)
                 elif kind == "ellipse":
-                    # CENTRE ALONE IS NOT AN ELLIPSE. Recording only the centre meant the curve
+                    # CENTER ALONE IS NOT AN ELLIPSE. Recording only the center meant the curve
                     # was never drawn in the rebuild, so the regions its arc bounds never
                     # formed: a profile sketch holding a single ellipse loses every region that
                     # ellipse bounds, so the rebuild finds fewer regions than Fusion reports.
                     # The thin slivers left over resolved to nothing, which looked convincingly
                     # like a region finder that would not divide -- it was a boundary that was
-                    # never there. `sketch.ellipse` wants centre, the major-axis end, and a
+                    # never there. `sketch.ellipse` wants center, the major-axis end, and a
                     # minor radius, so record exactly those.
                     pt_tok(rec, c, "centerSketchPoint", "center")
                     for key, names in (("major_radius_mm", ("majorAxisRadius",)),
@@ -709,7 +769,7 @@ def sketch_curves(sk):
                     if _me and _ctr and isinstance(_ma, float):
                         _d = ((_me[0] - _ctr[0]) ** 2 + (_me[1] - _ctr[1]) ** 2) ** 0.5
                         if abs(_d - _ma) > 1e-6:
-                            # Degenerate when _d is ~0: the axis endpoint sits ON the centre,
+                            # Degenerate when _d is ~0: the axis endpoint sits ON the center,
                             # so the curve has magnitudes but NO ORIENTATION. Harmless where
                             # the axes are the sketch axes; silently wrong on a rotated one.
                             rec["orientation_unrecorded"] = True
@@ -829,6 +889,13 @@ def sketch_dimensions(sk):
     for i in range(dims.count):
         d = dims.item(i)
         rec = {"type": re.sub(r"^Sketch|Dimension$", "", type(d).__name__).lower()}
+        # Driving or driven (a reference dimension, measured from geometry other constraints
+        # fix). A rebuild that applies a driven dimension as a driving one over-constrains the
+        # sketch, and the whole sketch is refused.
+        try:
+            rec["is_driving"] = bool(d.isDriving)
+        except Exception:
+            pass
         try:
             p = d.parameter
             rec["expression"] = p.expression
@@ -836,6 +903,12 @@ def sketch_dimensions(sk):
             rec["name"] = p.name
         except Exception:
             pass
+        # A linear dimension between two points measures along X, along Y, or point to point
+        # (DimensionOrientations: 0 aligned, 1 horizontal, 2 vertical). Without it the rebuild
+        # can only guess which distance the value is.
+        o = get(d, "orientation")
+        if isinstance(o, int) and not isinstance(o, bool):
+            rec["orientation"] = {0: "aligned", 1: "horizontal", 2: "vertical"}.get(o, str(o))
         refs = refs_of(d)
         if refs:
             rec["refs"] = refs
@@ -875,6 +948,70 @@ def sketch_points(sk):
     return out
 
 
+def sketch_texts(sk):
+    """Sketch text: the words, and enough placement to draw them again.
+
+    Part markings are sketch text extruded into or out of the solid. Without this the extrude
+    that cuts them has a profile count and no profile, and the step cannot be rebuilt. Positions
+    and the bounding box are in sketch coordinates, millimeters."""
+    out = []
+    try:
+        coll = sk.sketchTexts
+        texts = [coll.item(i) for i in range(coll.count)]
+    except Exception:
+        return out
+    for t in texts:
+        r = {}
+        for key, attr in (("text", "text"), ("font", "fontName"), ("bold", "isBold"),
+                          ("italic", "isItalic"), ("h_flip", "isHorizontalFlip"),
+                          ("v_flip", "isVerticalFlip"), ("construction", "isConstruction")):
+            v = get(t, attr)
+            if v is not None and not hasattr(v, "objectType"):
+                r[key] = v if isinstance(v, (bool, int, float, str)) else str(v)
+        try:
+            r["height_mm"] = round(t.height * MM, 9)
+        except Exception:
+            pass
+        try:
+            r["angle_rad"] = round(t.angle, 12)
+        except Exception:
+            pass
+        q = pt(get(t, "position"))
+        if q:
+            r["position"] = q
+        try:
+            bb = t.boundingBox
+            r["bbox"] = [pt(bb.minPoint), pt(bb.maxPoint)]
+        except Exception:
+            pass
+        dfn = get(t, "definition")
+        if dfn is not None:
+            r["definition"] = type(dfn).__name__
+            for key, attr in (("h_align", "horizontalAlignment"),
+                              ("v_align", "verticalAlignment"),
+                              ("char_spacing", "characterSpacing")):
+                v = get(dfn, attr)
+                if v is not None and not hasattr(v, "objectType"):
+                    r[key] = v if isinstance(v, (bool, int, float, str)) else str(v)
+        t_tok = token_of(t)
+        if t_tok:
+            r["token"] = t_tok
+        if r:
+            out.append(r)
+    return out
+
+
+def body_names(coll):
+    try:
+        items = [coll.item(i) for i in range(coll.count)]
+    except Exception:
+        try:
+            items = list(coll)
+        except Exception:
+            return None
+    return [get(b, "name") for b in items]
+
+
 def describe_sketch(sk):
     rec = {
         "name": get(sk, "name"),
@@ -900,6 +1037,9 @@ def describe_sketch(sk):
         rec["points"] = sketch_points(sk)
         rec["constraints"] = sketch_constraints(sk)
         rec["dimensions"] = sketch_dimensions(sk)
+        texts = sketch_texts(sk)
+        if texts:
+            rec["texts"] = texts
         try:
             rec["profile_count"] = sk.profiles.count
         except Exception:
@@ -956,7 +1096,7 @@ def _face_profiles(ent):
     """An extrude's profiles when they are model FACES rather than sketch regions.
 
     Call inside rolled_back_to(): the faces an extrude is built on are consumed by it, so on
-    the finished body they are gone. Point, area and normal -- enough for another tool to pick
+    the finished solid they are gone. Point, area and normal -- enough for another tool to pick
     the same face. The API's `area` is cm2; everything written here is mm2, like the rest of
     this file.
     """
@@ -1052,7 +1192,7 @@ def describe_draft(ent):
     """A draft keeps its angle in draftDefinition, not on the feature itself.
 
     Read this rolled back wherever possible. The neutral plane is a BRepFace of the model
-    (often a sliver face of a couple of mm2), and on the finished body it does not resolve at
+    (often a sliver face of a couple of mm2), and on the finished solid it does not resolve at
     all -- `plane` comes back None and the record silently loses the one thing a rebuild needs
     to orient the draft.
     """
@@ -1093,12 +1233,12 @@ def describe_draft(ent):
         rec["face_pick_source"] = got["source"]
     # SCHEMA 16: the signatures, which are what actually identify the faces. `face_points` is
     # kept so older consumers keep working, but a rebuild should prefer these -- (area,
-    # centroid) is a unique key per body and resolves to a face NAME, which solid.draft
+    # centroid) is a unique key per solid and resolves to a face NAME, which solid.draft
     # accepts directly.
     if got.get("sigs"):
         rec["face_sigs"] = got["sigs"]
     # Which bodies the draft was applied to. On this part `bodies` is populated only when
-    # rolled back, and a body draft is a different rebuild from a face draft -- it tilts every
+    # rolled back, and a whole-solid draft is a different rebuild from a face draft -- it tilts every
     # qualifying face rather than a named set, so the distinction has to survive.
     bcoll, bsrc, _ = first_nonempty(ent, "bodies", "inputBodies")
     if bcoll is not None:
@@ -1157,7 +1297,7 @@ def describe_feature(ent, index=None):
             rec[key] = str(v)
 
     # The *second* side of a two-sided extrude. Reading only extentOne silently halves the
-    # feature: a body 10 mm up and 30 mm back from an offset start, so taking extentOne
+    # feature: a solid 10 mm up and 30 mm back from an offset start, so taking extentOne
     # alone builds it 10 mm tall from the sketch plane instead of 40 mm spanning
     # z 0..40 -- the right expression, the wrong solid, and nothing in the record says so.
     ext2 = get(ent, "extentTwo")
@@ -1171,6 +1311,28 @@ def describe_feature(ent, index=None):
         if off2:
             rec["to_offset_two"] = off2
 
+    # Which bodies the feature acts on. A cut or join in a design with several bodies may touch
+    # only some of them; without this a rebuild applies it to every solid it reaches.
+    # The bodies the feature leaves, by name, so a later feature's participants can be matched
+    # to bodies the rebuild has named the same way.
+    rb = get(ent, "bodies")
+    if rb is not None and kind != "CombineFeature":
+        names = body_names(rb)
+        if names:
+            rec["result_bodies"] = names
+    pb = get(ent, "participantBodies")
+    if pb is not None:
+        names = body_names(pb)
+        if names:
+            rec["participant_bodies"] = names
+    if kind == "CombineFeature":
+        tb = get(ent, "targetBody")
+        if tb is not None:
+            rec["target_body"] = get(tb, "name")
+        tools = get(ent, "toolBodies")
+        if tools is not None:
+            rec["tool_bodies"] = body_names(tools)
+
     # Extrudes keep their extent in a definition object on newer builds.
     ext = get(ent, "extentOne", "extentDefinition")
     if ext is not None:
@@ -1178,6 +1340,12 @@ def describe_feature(ent, index=None):
         if d:
             rec.setdefault("distance", d)
         rec["extent_definition"] = type(ext).__name__
+        # A symmetric distance is per side unless isFullLength is set. Read as the wrong one the
+        # rebuilt solid is half (or twice) as thick and nothing errors.
+        if "Symmetric" in rec["extent_definition"]:
+            v = get(ext, "isFullLength")
+            if v is not None:
+                rec["symmetric_full_length"] = bool(v)
         # "To object" extrudes have no distance at all -- they run until they reach something.
         # A point on that target is enough to say the same thing elsewhere, and unlike a measured
         # distance it keeps the intent: the extrude still lands on the face, not near where the
@@ -1194,9 +1362,9 @@ def describe_feature(ent, index=None):
         if off:
             rec["to_offset"] = off
 
-        # Read rolled back when the finished body could not answer. A "to object" extrude
+        # Read rolled back when the finished solid could not answer. A "to object" extrude
         # terminates on a FACE, and later features reshape or remove that face -- on
-        # a to-object extrude runs to the top face of an earlier body, which later cuts
+        # a to-object extrude runs to the top face of an earlier solid, which later cuts
         # have since carved into, so `ext.entity` resolves to nothing by the end
         # and the step recorded an extent type with no target at all. The replay then had
         # no distance and no face: that step DID NOT BUILD, and every later step
@@ -1256,10 +1424,17 @@ def describe_feature(ent, index=None):
             rec["start_offset"] = s_off
         s_target = get(start, "entity", "face", "target")
         if s_target is not None:
-            q = point_on(s_target, "pointOnFace") or point_on(s_target, "pointOnEdge")
-            if q is None:
-                g = get(s_target, "geometry", "worldGeometry")
-                q = pt(g) if g is not None else None
+            if type(s_target).__name__ == "ConstructionPlane":
+                rec["start_plane"] = get(s_target, "name")
+
+            def start_q():
+                q = point_on(s_target, "pointOnFace") or point_on(s_target, "pointOnEdge")
+                if q is None:
+                    g = get(s_target, "geometry", "worldGeometry")
+                    q = pt(g) if g is not None else None
+                return q
+            # A face the extrude joins onto is changed by it; read it as it was.
+            q = (rolled_back_to(index, start_q) if index is not None else None) or start_q()
             if q:
                 rec["start_point"] = q
 
@@ -1269,7 +1444,7 @@ def describe_feature(ent, index=None):
     # lets a fillet or a shell be re-created rather than merely reported as missing.
     sets = edge_sets(ent)
     if not sets and ("Fillet" in kind or "Chamfer" in kind):
-        # Its own operation removed these edges, so they cannot be found in the finished body.
+        # Its own operation removed these edges, so they cannot be found in the finished solid.
         sets = rolled_back_to(index, lambda: edge_sets(ent)) or []
         if sets:
             rec["edges_via_rollback"] = True
@@ -1303,10 +1478,10 @@ def describe_feature(ent, index=None):
             rec["face_pick_source"] = src
 
     if "Draft" in kind or "Shell" in kind:
-        # ALWAYS roll these back, even when the finished body did answer. The feature reshaped
+        # ALWAYS roll these back, even when the finished solid did answer. The feature reshaped
         # the faces it was given, so a point read afterwards lies on the tilted face, not the
-        # one that was picked -- a fraction of a millimetre off on a shallow draft, enough to select
-        # a neighbour. The rolled-back answer is the one the feature actually saw, so it wins.
+        # one that was picked -- a fraction of a millimeter off on a shallow draft, enough to select
+        # a neighbor. The rolled-back answer is the one the feature actually saw, so it wins.
         back = rolled_back_to(index, lambda: _draft_faces(ent))
         if back and back.get("points"):
             if rec.get("face_points") and back["points"] != rec["face_points"]:
@@ -1400,7 +1575,7 @@ def describe_feature(ent, index=None):
         rec.update(describe_occurrence(ent))
     elif "Draft" in kind:
         # ALWAYS merge the rolled-back reading, not only when the angle is missing. On the
-        # finished body a draft answers its angle happily while `plane` and `bodies` come back
+        # finished solid a draft answers its angle happily while `plane` and `bodies` come back
         # None, so keying the rollback off the angle meant the neutral plane -- which is what
         # orients the whole feature -- was never recorded on any draft of this part.
         d = describe_draft(ent)

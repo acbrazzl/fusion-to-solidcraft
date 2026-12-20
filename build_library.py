@@ -16,10 +16,10 @@ Routes, in order of preference:
   none        neither was available
 
 A design with no timeline in Fusion is not a failure of this tool: in a typical hub many designs
-are imported bodies or assemblies that never had modelling history, and for those the STEP route is
+are imported bodies or assemblies that never had modeling history, and for those the STEP route is
 the correct answer rather than a consolation.
 
-    python build_library.py                 build into ~/cad/solidcraft-library
+    python build_library.py                 build into ~/fusion-to-solidcraft/library
     python build_library.py --only Bracket  just the ones matching
 """
 
@@ -31,7 +31,9 @@ import shutil
 import subprocess
 import sys
 
-HOME = os.path.expanduser("~")
+# Every default folder lives under one root, so a first run needs no settings at all. Set
+# FUSION_TO_SOLIDCRAFT_HOME to put it somewhere else.
+ROOT = os.path.expanduser(os.environ.get("FUSION_TO_SOLIDCRAFT_HOME", "~/fusion-to-solidcraft"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from timeline_to_solidcraft import find_cli
@@ -53,11 +55,12 @@ def measure(cli, path):
     code, out, err = run_cli(cli, ["eval", os.path.abspath(path)])
     txt = out.strip()
     if not txt.startswith("{"):
-        return None, (err or out or "no output").strip().splitlines()[0][:200]
+        # The whole message: the clause naming the cause is at the end of a refusal.
+        return None, (err or out or "no output").strip()
     try:
         d = json.loads(txt)
     except json.JSONDecodeError as e:
-        return None, str(e)[:120]
+        return None, str(e)
     return d, None
 
 
@@ -147,7 +150,7 @@ def build_one(cli, rel, script, step, out_root, timeline_json=None):
             rec["notes"].append("rebuilt file unreadable: %s" % merr)
         else:
             first = (err or out).strip().splitlines()
-            rec["notes"].append("timeline build failed: %s" % (first[-1][:150] if first else "?"))
+            rec["notes"].append("timeline build failed: %s" % (" ".join(first) if first else "?"))
 
     # Fallback: the exported geometry. Exact, but frozen.
     if step and os.path.exists(step):
@@ -172,10 +175,10 @@ def build_one(cli, rel, script, step, out_root, timeline_json=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--timelines", default=os.path.join(HOME, "cad", "fusion-timeline"))
-    ap.add_argument("--scripts", default=os.path.join(HOME, "cad", "rebuilt"))
-    ap.add_argument("--export", default=os.path.join(HOME, "cad", "fusion-export"))
-    ap.add_argument("--out", default=os.path.join(HOME, "cad", "solidcraft-library"))
+    ap.add_argument("--timelines", default=os.path.join(ROOT, "timeline"))
+    ap.add_argument("--scripts", default=os.path.join(ROOT, "rebuilt"))
+    ap.add_argument("--export", default=os.path.join(ROOT, "export"))
+    ap.add_argument("--out", default=os.path.join(ROOT, "library"))
     ap.add_argument("--only", default=None)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--cli", default=None)
@@ -224,7 +227,7 @@ def main():
                     "assembly": "assembly", "geometry": "geometry",
                     "none": "  --    "}[rec["route"]]
             print("  %-10s %-54s %s" % (mark, rec["design"][:54],
-                                        "; ".join(rec["notes"])[:50]
+                                        "; ".join(rec["notes"])
                                         if rec["route"] in ("none", "partial") else ""))
 
     results.sort(key=lambda r: r["design"])

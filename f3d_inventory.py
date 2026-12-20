@@ -9,7 +9,7 @@ decompresses the frames itself.
 The output is a contact sheet: every design you own, with its picture, cross-referenced against
 the STEP migration so you can see at a glance what came across and what still needs attention.
 
-    python f3d_inventory.py                       inventory ~/cad/fusion-export
+    python f3d_inventory.py                       inventory ~/fusion-to-solidcraft/export
     python f3d_inventory.py --root ~/Downloads    somewhere else (e.g. an Autodesk take-out)
     python f3d_inventory.py --open                open the contact sheet when done
 
@@ -26,6 +26,9 @@ import struct
 import sys
 import webbrowser
 import zipfile
+
+# Every default folder lives under one root. Set FUSION_TO_SOLIDCRAFT_HOME to move it.
+ROOT = os.path.expanduser(os.environ.get("FUSION_TO_SOLIDCRAFT_HOME", "~/fusion-to-solidcraft"))
 import zlib
 
 try:
@@ -188,9 +191,9 @@ for(const b of document.querySelectorAll('button[data-f]'))
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--root", default=os.path.expanduser("~/cad/fusion-export"))
-    ap.add_argument("--out", default=os.path.expanduser("~/cad/inventory"))
-    ap.add_argument("--report", default=os.path.expanduser("~/cad/fusion-import/migration-report.json"))
+    ap.add_argument("--root", default=os.path.join(ROOT, "export"))
+    ap.add_argument("--out", default=os.path.join(ROOT, "inventory"))
+    ap.add_argument("--report", default=os.path.join(ROOT, "import", "migration-report.json"))
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--open", action="store_true", help="open the contact sheet when done")
     args = ap.parse_args()
